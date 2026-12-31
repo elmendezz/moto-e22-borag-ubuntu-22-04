@@ -1,0 +1,6 @@
+[Match]
+Name=usb0 eth0 enx*
+
+[Network]
+DHCP=yes
+IPv6PrivacyExtensions=yes

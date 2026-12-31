@@ -1,0 +1,14 @@
+[Unit]
+Description=Borag: cargar modulos vendor de conectividad (WMT/WiFi/BT/GPS/FM)
+DefaultDependencies=no
+After=systemd-udevd.service
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/borag-load-modules.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
