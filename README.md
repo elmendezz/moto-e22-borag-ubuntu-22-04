@@ -1,52 +1,122 @@
-# Ubuntu 22.04 en Motorola Moto E22 (borag) — port v1
+# Ubuntu 22.04 on the Motorola Moto E22 (borag) — port
 
-Port de **Ubuntu 22.04.5 LTS (Jammy, arm64)** para el **Motorola Moto E22 (`borag`, MediaTek MT6765)** usando el **kernel vendor 4.19.191 de Android** (stock de Motorola / Cosmic). No se usa ningún kernel mainline en este port.
+Port of **Ubuntu 22.04.5 LTS (Jammy, arm64)** for the **Motorola Moto E22
+(`borag`, MediaTek MT6765)** using the **Android vendor kernel 4.19.191**
+(Motorola stock / Cosmic). No mainline kernel is used anywhere in this port.
 
-## Idea de la v1 (segura y reversible)
+## Idea of this port (reversible boot, internal storage)
 
-- Kernel: el **stock de borag** (`Image.gz` extraído del `boot.img` stock) o, opcionalmente, el **Cosmic** 4.19.191 ya compilado y probado en este equipo. Ambos traen pantalla, táctil, eMMC, USB y DRM integrados (`=y`); solo la conectividad (Wi-Fi/BT/GPS/FM) va como módulo vendor.
-- DTB: el **stock**, byte a byte (la tabla DT del `boot.img` stock no se toca).
-- Ramdisk: initramfs propio con BusyBox que busca la partición `LABEL=ubuntu-root`, la monta y hace `switch_root` a Ubuntu.
-- Rootfs: ext4 etiquetado `ubuntu-root` en una **tarjeta microSD** (partición 1). No se toca `/data` cifrado de Android ni la partición `super`: Ubuntu y Android conviven y volver a Android es reflashear el rescate en `boot_a`.
-- Módulos vendor de conectividad (`wmt_drv`, `wlan_drv_gen4m`, `bt_drv_connac1x`, etc.) y firmware stock se copian desde el dump del teléfono al rootfs durante la compilación (no van en este repo).
+- Kernel: the **borag stock kernel** (`Image.gz` extracted from the stock
+  `boot.img`) or, optionally, the already built and hardware-tested **Cosmic**
+  4.19.191. Both have display, touch, eMMC, USB and DRM built in (`=y`); only
+  connectivity (Wi-Fi/BT/GPS/FM) comes as vendor modules.
+- DTB: the **stock DTB table**, byte for byte (the DT table of the stock
+  `boot.img` is not touched).
+- Ramdisk: own BusyBox initramfs that looks for the partition labelled
+  `LABEL=ubuntu-root`, mounts it and does `switch_root` into Ubuntu.
+- Rootfs: ext4 labelled `ubuntu-root`, distributed as two equivalent images:
+  - `work/system.img` — **internal-storage route (default now)**. A raw ext4
+    image meant to be flashed to the internal `userdata` partition
+    (`fastboot flash userdata work/system.img`). No microSD needed. See
+    "Internal-storage route" below for the size table and the destructive
+    warning.
+  - `work/ubuntu-rootfs.img` — same ext4 content, historically written to a
+    microSD partition by `install/make_sd.sh`. Kept as the legacy/fallback
+    route only (see `docs/STRATEGY.md`).
+- Vendor connectivity modules (`wmt_drv`, `wlan_drv_gen4m`,
+  `bt_drv_connac1x`, …) and stock firmware are copied into the rootfs at build
+  time from the phone dump (they are **not** in this repo).
 
-## Estado
+## Internal-storage route (`system.img` → `userdata`, no microSD)
 
-- Artefactos generados y verificados **offline** (boot v2 reproducible, rootfs ext4): ver `BUILD_INFO.md`.
-- **Pendiente de prueba en hardware**: flashear `boot_a` requiere revisión del plan con el usuario (nunca `lk_a` ni preloader) y deja siempre el rescate 4.19 funcional al terminar.
-- Red: `systemd-networkd` + `wpasupplicant` incluidos; Wi-Fi depende de cargar `wmt_drv` + `wlan_drv_gen4m` y del firmware `WIFI_RAM_CODE_*` stock.
-- Sin módem/telefonía en v1 (CCCI es módulo y queda fuera de alcance inicial).
+Measured on this device from the CosmicLK GPT log archived in the diag dump
+(`name=…, start_sect=…, nr_sects=…`, 512-byte sectors):
 
-## Compilar
+| Partition | GPT order | Start (bytes) | Size |
+|---|---|---|---|
+| `super` | `mmcblk0p42` | 880,803,840 | 5,905,580,032 B (5.5 GiB) |
+| `userdata` | `mmcblk0p46` | 6,811,549,696 | 54,992,535,552 B (51.2 GiB) |
+| `boot_a` | `mmcblk0p24` | 470,810,624 | 33,554,432 B (32 MiB) |
 
-Requisitos: WSL Ubuntu con `python3`, `curl`, `tar`, `dpkg-deb`, `fakeroot`, `mkfs.ext4`, `cpio`, `openssl`, `ssh-keygen` y `apt-get`/`apt-cache`. No hace falta root ni qemu (el rootfs arm64 se ensambla extrayendo `.deb`, sin chroot).
+- `work/system.img` (default 2 GiB, `SYSTEM_SIZE_MB` to override) is flashed
+  **raw to `userdata`** — it is *not* a logical `system_a` image for the
+  `super` partition. On this borag, `system`/`vendor`/`product` are logical,
+  AVB-protected partitions inside `super`; packing Ubuntu there (via
+  `lpmake`, dm-verity/AVB handling and device-mapper setup in the minimal
+  initramfs) is deliberately not the v1 internal route. Rationale and roadmap:
+  `docs/STRATEGY.md`.
+- **Destructive warning:** flashing `system.img` to `userdata` erases the
+  Android userdata contents. Returning to Android afterwards requires
+  reformatting `userdata` (factory reset from recovery) because Android
+  expects its own FBE/f2fs userdata. The Android system partitions inside
+  `super` are not touched by this route.
+- The initramfs enumerates **all** GPT partitions of `mmcblk0` (48 on borag),
+  reading major:minor from sysfs when `mdev` has not created a node, and
+  still searches by ext4 label `ubuntu-root`. It therefore finds the rootfs
+  on the internal `userdata` partition exactly as it did on a microSD.
+
+## Status
+
+- Artifacts generated and verified **offline** (reproducible vendor boot v2,
+  ext4 rootfs, `system.img`): see `BUILD_INFO.md`.
+- **Hardware test pending**: flashing `boot_a`/`userdata` requires an
+  explicitly reviewed plan with the owner (never `lk_a` or the preloader).
+  Nothing has been flashed by the build; every session ends with the working
+  4.19 rescue in place.
+- Networking: `systemd-networkd` + `wpasupplicant` included; Wi-Fi needs the
+  vendor `wmt_drv` + `wlan_drv_gen4m` modules and the stock
+  `WIFI_RAM_CODE_*` firmware.
+- No modem/telephony in v1 (CCCI is a module and is out of initial scope).
+
+## Build
+
+Requirements: WSL Ubuntu with `python3`, `curl`, `tar`, `dpkg-deb`,
+`fakeroot`, `mkfs.ext4`, `resize2fs`, `cpio`, `openssl`, `ssh-keygen` and
+`apt-get`/`apt-cache`. No root or qemu needed (the arm64 rootfs is assembled
+by extracting `.deb`s, without chroot).
 
 ```sh
 git clone https://github.com/elmendezz/moto-e22-borag-ubuntu-22-04
 cd moto-e22-borag-ubuntu-22-04
-# 1) Rootfs Ubuntu 22.04.5 arm64 (descarga ubuntu-base + cierre de paquetes)
+# 1) Ubuntu 22.04.5 arm64 rootfs (downloads ubuntu-base + package closure)
 scripts/build_rootfs.sh
-# 2) Initramfs (BusyBox) desde el busybox-static ya descargado
+# 2) Initramfs (BusyBox) from the already downloaded busybox-static
 scripts/build_initramfs.sh
-# 3) Boot de vendor v2: kernel stock (o Cosmic con --kernel) + initramfs + DTB stock
-python3 scripts/make_boot.py --stock-boot /ruta/boot.img --ramdisk work/initramfs.cpio.gz --out work/borag-ubuntu-boot.img
+# 3) Vendor boot v2: stock kernel (or Cosmic with --kernel) + initramfs + stock DTB
+python3 scripts/make_boot.py --stock-boot /path/to/boot.img --ramdisk work/initramfs.cpio.gz --out work/borag-ubuntu-boot.img
+# 4) Internal-storage system.img (raw ext4 for the userdata partition)
+scripts/build_system_img.sh
 ```
 
-Variables útiles: `BORAG_DUMP` (dump con `vendor/firmware` y `vendor/lib/modules`, por defecto `~/borag-dump-cache` en WSL) y `WORKDIR` (directorio de trabajo de los builders, por defecto `work/`).
+Useful variables: `BORAG_DUMP` (dump containing `vendor/firmware` and
+`vendor/lib/modules`, default `~/borag-dump-cache` in WSL), `WORKDIR`
+(builders' working directory, default `work/`) and `SYSTEM_SIZE_MB`
+(`system.img` size in MiB, default 2048).
 
-## Instalar (resumen)
+## Install (summary)
 
-1. microSD con el rootfs: `install/make_sd.sh /dev/sdX` (¡borra esa tarjeta!).
-2. Boot: en el PC remoto con el teléfono en fastboot de CosmicLK, `install/flash_boot.sh --yes --img work/borag-ubuntu-boot.img` flashea **solo `boot_a`** (y `dtbo_a` no-op si se pide) y deja el teléfono en fastboot sin auto-arrancar.
-3. Para volver a Android: `install/restore_rescue3.sh` (rescate 4.19 + `dtbo_a` stock).
+1. Internal storage (default): with the phone in CosmicLK fastboot on the
+   remote PC, run
+   `CONFIRM_WRITE_USERDATA=SI install/flash_internal.sh --yes --img work/system.img --boot-img work/borag-ubuntu-boot.img`.
+   It flashes **`userdata`** with `system.img` and **`boot_a`** with the
+   Ubuntu boot, checks product/slot and SHA-256 values, and leaves the phone
+   in fastboot without auto-booting.
+2. Legacy microSD route: `install/make_sd.sh /dev/sdX` (erases that card!),
+   then flash only `boot_a` with `install/flash_boot.sh`.
+3. Back to Android: `install/restore_rescue3.sh` (4.19 rescue + stock
+   `dtbo_a`). If `userdata` was overwritten by Ubuntu, Android additionally
+   needs a userdata format (factory reset) before its first boot — the
+   script warns about this and never formats on its own.
 
-Detalle completo, matriz de hardware y riesgos: `docs/ESTRATEGIA.md`.
+Full detail, hardware matrix and risks: `docs/STRATEGY.md`.
 
-## Credenciales de la v1 (solo para la primera prueba)
+## v1 credentials (first test only)
 
-- Usuario `ubuntu` / contraseña `ubuntu` (con sudo). **Cámbiala al primer login.**
-- Root bloqueado (sin contraseña); entra con `ubuntu` y usa `sudo`.
+- User `ubuntu` / password `ubuntu` (with sudo). **Change it at first login.**
+- Root is locked (no password); log in as `ubuntu` and use `sudo`.
 
-## Kernel (vendor, sin mainline)
+## Kernel (vendor, no mainline)
 
-Ver `kernel/README.md`: fuente stock de Motorola (`kernel-mtk`, tag del firmware) y, como opción ya compilada en este proyecto, el repo `elmendezz/Kernel-Cosmic-Borag`. Este repo no contiene código mainline.
+See `kernel/README.md`: stock Motorola source (`kernel-mtk`, firmware tag)
+and, as an already-built option in this project, the
+`elmendezz/Kernel-Cosmic-Borag` repo. This repo contains no mainline code.

@@ -1,6 +1,6 @@
 #!/bin/sh
-# initramfs borag-ubuntu: busca LABEL=ubuntu-root y hace switch_root a systemd.
-# Kernel stock SIN CONFIG_DEVTMPFS ni CONFIG_VT; busybox-static SIN applet blkid.
+# borag-ubuntu initramfs: find LABEL=ubuntu-root and switch_root to systemd.
+# Stock kernel WITHOUT CONFIG_DEVTMPFS nor CONFIG_VT; busybox-static WITHOUT blkid applet.
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 mount -t proc proc /proc 2>/dev/null
 mount -t sysfs sysfs /sys 2>/dev/null
@@ -15,14 +15,24 @@ for n in "mmcblk0 b 179 0" "mmcblk0p1 b 179 1" "mmcblk0p2 b 179 2" "mmcblk1 b 17
   set -- $n
   [ -b "/dev/$1" ] || mknod "/dev/$1" "$2" "$3" "$4" 2>/dev/null
 done
+# borag has 48 GPT partitions (userdata is mmcblk0p46, super is mmcblk0p42):
+# create any missing partition node from sysfs major:minor, whatever mdev missed.
+for p in /sys/block/mmcblk0/* /sys/block/mmcblk1/*; do
+  [ -d "$p" ] || continue
+  name=${p##*/}
+  case "$name" in mmcblk0p*|mmcblk1p*) ;; *) continue ;; esac
+  [ -b "/dev/$name" ] && continue
+  dev=$(cat "$p/dev" 2>/dev/null) || continue
+  mknod "/dev/$name" b "${dev%%:*}" "${dev##*:}" 2>/dev/null
+done
 exec </dev/console >/dev/console 2>&1
-echo "borag-ubuntu initramfs: buscando LABEL=ubuntu-root ..."
+echo "borag-ubuntu initramfs: looking for LABEL=ubuntu-root ..."
 magic_of() { dd if="$1" bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' \n'; }
 label_of() { dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000'; }
 ROOTDEV=""
 i=0
 while [ $i -lt 30 ]; do
-  for d in /dev/mmcblk1p1 /dev/mmcblk0p1 /dev/mmcblk1p2 /dev/mmcblk0p2 /dev/mmcblk1 /dev/mmcblk0 /dev/sda1 /dev/sdb1 /dev/sdc1; do
+  for d in /dev/mmcblk0p* /dev/mmcblk1p* /dev/mmcblk0 /dev/mmcblk1 /dev/sda1 /dev/sdb1 /dev/sdc1; do
     [ -b "$d" ] || continue
     [ "$(magic_of "$d")" = "53ef" ] || continue
     if [ "$(label_of "$d")" = "ubuntu-root" ]; then ROOTDEV=$d; break; fi
@@ -32,23 +42,23 @@ while [ $i -lt 30 ]; do
   i=$((i + 1))
 done
 if [ -z "$ROOTDEV" ]; then
-  echo "ERROR: no se encontro la particion LABEL=ubuntu-root en 30 s."
-  echo "Revisa la microSD (debe ser ext4 con esa etiqueta, ver install/make_sd.sh)."
-  echo "Shell de rescate: escribe exit para reintentar la busqueda."
+  echo "ERROR: LABEL=ubuntu-root partition not found in 30 s."
+  echo "Check the internal userdata partition (system.img) or the microSD (see install/make_sd.sh)."
+  echo "Rescue shell: type exit to retry the search."
   /bin/sh
   exec /init
 fi
 mkdir -p /newroot
 mount -t ext4 "$ROOTDEV" /newroot || mount "$ROOTDEV" /newroot || {
-  echo "ERROR: no se pudo montar $ROOTDEV en /newroot."
+  echo "ERROR: could not mount $ROOTDEV on /newroot."
   exec /bin/sh
 }
-echo "borag-ubuntu: raiz en $ROOTDEV, switch_root a Ubuntu 22.04 ..."
+echo "borag-ubuntu: root on $ROOTDEV, switch_root to Ubuntu 22.04 ..."
 for fs in proc sys dev; do
   if ! mount -o move "/$fs" "/newroot/$fs"; then
-    echo "ERROR: no se pudo mover /$fs a /newroot/$fs (mount -o move fallo)"
+    echo "ERROR: could not move /$fs to /newroot/$fs (mount -o move failed)"
   fi
 done
 exec switch_root /newroot /sbin/init
-echo "switch_root fallo, shell de rescate:"
+echo "switch_root failed, rescue shell:"
 exec /bin/sh
