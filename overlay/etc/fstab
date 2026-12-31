@@ -1,3 +1,4 @@
-# borag-ubuntu: raiz en la microSD etiquetada ubuntu-root
+# borag-ubuntu: root on the internal userdata partition (system.img) or on a
+# microSD, both ext4 LABEL=ubuntu-root; the initramfs resolves the label.
 LABEL=ubuntu-root / ext4 defaults,noatime 0 1
 tmpfs /tmp tmpfs defaults,noatime,mode=1777,size=256m 0 0

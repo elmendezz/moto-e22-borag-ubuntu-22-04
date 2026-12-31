@@ -1,5 +1,5 @@
 [Unit]
-Description=Borag: cargar modulos vendor de conectividad (WMT/WiFi/BT/GPS/FM)
+Description=Borag: load vendor connectivity modules (WMT/WiFi/BT/GPS/FM)
 DefaultDependencies=no
 After=systemd-udevd.service
 Before=network-pre.target
