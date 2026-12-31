@@ -1,6 +1,6 @@
 #!/bin/bash
-# Construye work/initramfs.cpio.gz con busybox-static (del cierre ya descargado) + init.
-# Uso: scripts/build_initramfs.sh   (variables: WORKDIR, BUSYBOX_BIN)
+# Builds work/initramfs.cpio.gz with busybox-static (from the already downloaded closure) + init.
+# Usage: scripts/build_initramfs.sh   (variables: WORKDIR, BUSYBOX_BIN)
 set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -21,11 +21,11 @@ if [ -z "$BB" ]; then
   fi
 fi
 if [ -z "$BB" ] || [ ! -f "$BB" ]; then
-  echo "ERROR: no encuentro el binario busybox-static en $WORK/debs (ejecuta antes build_rootfs.sh)"
+  echo "ERROR: busybox-static binary not found in $WORK/debs (run build_rootfs.sh first)"
   exit 1
 fi
 echo "busybox: $BB"
-file "$BB" | grep -i static || echo "AVISO: busybox podria no ser estatico"
+file "$BB" | grep -i static || echo "WARNING: busybox may not be static"
 cp "$BB" "$STAGE/bin/busybox"
 chmod 755 "$STAGE/bin/busybox"
 (
