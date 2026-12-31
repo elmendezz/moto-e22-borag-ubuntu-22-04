@@ -1,0 +1,7 @@
+work/
+*.img
+*.cpio.gz
+*.deb
+rootfs/
+firmware/
+__pycache__/
